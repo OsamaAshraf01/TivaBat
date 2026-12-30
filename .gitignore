@@ -19,3 +19,4 @@ tb_logs/
 .vscode/
 .idea/
 *.swp
+MUJOCO_LOG.TXT
