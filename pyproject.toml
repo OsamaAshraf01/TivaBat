@@ -34,6 +34,7 @@ dev = [
 tivabat-train = "tivabat.training.train:main"
 tivabat-eval = "tivabat.training.evaluate:main"
 tivabat-view = "tivabat.training.visualize:main"
+tivabat-demo = "tivabat.training.demo:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tivabat"]

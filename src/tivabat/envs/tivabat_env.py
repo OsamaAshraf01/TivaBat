@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 import math
-from typing import Any
+from typing import Any, Callable
 
 import gymnasium as gym
 from gymnasium import spaces
@@ -73,6 +73,7 @@ class TivaBatEnv(gym.Env):
         record_telemetry: bool = False,
         record_video_frames: bool = False,
         video_fps: int = 25,
+        frame_callback: Callable[["TivaBatEnv"], None] | None = None,
     ) -> None:
         super().__init__()
         self.cfg = cfg.model_copy(deep=True) if cfg is not None else TivaBatConfig()
@@ -81,6 +82,7 @@ class TivaBatEnv(gym.Env):
         self.record_telemetry = record_telemetry
         self.record_video_frames = record_video_frames
         self.video_fps = max(1, int(video_fps))
+        self.frame_callback = frame_callback
 
         # Action space: normalized (raw_throttle, raw_steering) in [-1, 1]^2
         self.action_space = spaces.Box(
@@ -220,12 +222,15 @@ class TivaBatEnv(gym.Env):
         return False
 
     def _maybe_capture_video_frame(self) -> None:
-        if not self.record_video_frames:
+        if not self.record_video_frames and self.frame_callback is None:
             return
         if self._sim_time >= self._next_video_time - 1e-9:
-            frame = self.render()
-            if frame is not None:
-                self.video_frames.append(frame)
+            if self.frame_callback is not None:
+                self.frame_callback(self)
+            elif self.record_video_frames:
+                frame = self.render()
+                if frame is not None:
+                    self.video_frames.append(frame)
             self._next_video_time = self._sim_time + (1.0 / self.video_fps)
 
     def _record_telemetry(
