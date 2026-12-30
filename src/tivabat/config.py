@@ -75,13 +75,13 @@ class ServoConfig(BaseModel):
         True, description="When False, servo teleports instantly with zero latency/backlash/offset"
     )
     mount_pos_xyz: Tuple[float, float, float] = Field(
-        (0.095, 0.0, 0.055), description="Ultrasonic/servo origin in chassis frame (m)"
+        (0.092, 0.0, 0.068), description="Ultrasonic/servo origin in chassis frame (m)"
     )
     min_angle_deg: float = Field(-100.0, ge=-180.0, le=0.0)
     max_angle_deg: float = Field(100.0, ge=0.0, le=180.0)
-    slew_rate_deg_per_sec: float = Field(380.0, gt=10.0, description="Max servo angular speed (deg/s), ~0.16s/60deg")
-    settling_time_sec: float = Field(0.035, ge=0.0, description="Mechanical settling delay after reaching target (s)")
-    command_latency_sec: float = Field(0.020, ge=0.0, description="PWM update / MCU-to-servo latency (s)")
+    slew_rate_deg_per_sec: float = Field(250.0, gt=10.0, description="Max servo angular speed (deg/s), ~0.24s/60deg loaded")
+    settling_time_sec: float = Field(0.060, ge=0.0, description="Mechanical settling delay after reaching target (s)")
+    command_latency_sec: float = Field(0.025, ge=0.0, description="PWM update / MCU-to-servo latency (s)")
     zero_offset_deg: float = Field(0.0, ge=-20.0, le=20.0, description="Mechanical mounting zero-angle error (deg)")
     backlash_deg: float = Field(1.5, ge=0.0, le=15.0, description="Gearbox deadband/backlash width (deg)")
 
@@ -94,7 +94,7 @@ class UltrasonicConfig(BaseModel):
     )
     min_range_m: float = Field(0.03, ge=0.0, description="Near blind zone distance (m)")
     max_range_m: float = Field(4.0, gt=0.2, description="Maximum measurable range / timeout distance (m)")
-    ping_cycle_sec: float = Field(0.055, gt=0.005, description="Minimum time between consecutive pings (s)")
+    ping_cycle_sec: float = Field(0.060, gt=0.005, description="Minimum time between consecutive pings (s)")
     echo_latency_sec: float = Field(0.015, ge=0.0, description="Additional acoustic/MCU processing latency (s)")
 
     # Multi-ray acoustic cone approximation
@@ -125,23 +125,27 @@ class StageConfig(BaseModel):
     # Hysteresis thresholds
     d_stage2_enter_m: float = Field(0.95, gt=0.1, description="Enter Stage 2 when distance < this (m)")
     d_stage2_exit_m: float = Field(1.10, gt=0.1, description="Return to Stage 1 when all recent distances > this (m)")
-    d_critical_m: float = Field(0.28, gt=0.05, description="Enter Stage 3 (Static-Wise Bat) when distance < this (m)")
+    d_critical_m: float = Field(0.36, gt=0.05, description="Enter Stage 3 (Static-Wise Bat) when distance < this (m)")
 
-    # Stage 1: Open-space fast cruising
+    # Stage 1: Bat in Flight (open-space fast cruising)
     stage1_speed: float = Field(1.0, gt=0.0, le=1.0, description="Stage 1 normalized forward throttle")
     stage1_scan_angles_deg: list[float] = Field(
         default_factory=lambda: [0.0],
         description="Servo scan angles in Stage 1 (deg); [0.0] keeps sensor facing straight ahead",
     )
 
-    # Stage 2: RL obstacle avoidance
+    # Stage 2: Cautious Bat (RL obstacle avoidance while rolling forward)
     stage2_scan_angles_deg: list[float] = Field(
         default_factory=lambda: [-45.0, -22.5, 0.0, 22.5, 45.0],
         description="Multi-angle sweep list in Stage 2 (deg, negative=right, positive=left)",
     )
-    stage2_min_speed: float = Field(0.0, ge=-1.0, le=1.0, description="Minimum throttle allowed for RL in Stage 2")
+    stage2_min_speed: float = Field(
+        0.30, ge=-1.0, le=1.0, description="Minimum forward throttle in Stage 2 (prevents static stop-and-spin)"
+    )
     stage2_max_speed: float = Field(0.85, gt=0.0, le=1.0, description="Maximum throttle allowed for RL in Stage 2")
-    stage2_max_steering: float = Field(1.0, gt=0.0, le=1.0, description="Maximum steering magnitude in Stage 2")
+    stage2_max_steering: float = Field(
+        0.85, gt=0.0, le=1.0, description="Maximum steering magnitude in Stage 2 (keeps moving arcs)"
+    )
 
     # Stage 3: Static-Wise Bat (hardcoded open-loop recovery)
     stage3_scan_angles_deg: list[float] = Field(
@@ -218,6 +222,12 @@ class RewardConfig(BaseModel):
     stage1_cruise_bonus_per_m: float = Field(
         0.75, ge=0.0, description="Bonus per meter cruised safely in Stage 1 (credited to clearing Stage-2 action)"
     )
+    stage1_cruise_reward_cap: float = Field(
+        6.0, gt=0.5, description="Cap on single-transition Stage-1 cruise reward to keep PPO value variance low"
+    )
+    stage2_step_penalty: float = Field(
+        -0.08, le=0.0, description="Small per-step Stage-2 time cost so turning toward the closer open side wins"
+    )
     max_episode_steps: int = Field(250, gt=10, description="Maximum Stage-2 RL decision steps per episode")
     max_episode_sim_time_sec: float = Field(30.0, gt=2.0, description="Maximum simulated wall time per episode (s)")
 
@@ -253,7 +263,7 @@ class TrainingConfig(BaseModel):
     n_steps: int = 512
     gamma: float = 0.99
     gae_lambda: float = 0.95
-    ent_coef: float = 0.01
+    ent_coef: float = 0.02
     seed: int = 42
     eval_freq: int = 25_000
     n_eval_episodes: int = 10

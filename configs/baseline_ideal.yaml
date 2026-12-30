@@ -30,13 +30,13 @@ ultrasonic:
 stages:
   d_stage2_enter_m: 0.95
   d_stage2_exit_m: 1.10
-  d_critical_m: 0.28
+  d_critical_m: 0.36
   stage1_speed: 1.0
   stage1_scan_angles_deg: [0.0]
   stage2_scan_angles_deg: [-45.0, -22.5, 0.0, 22.5, 45.0]
-  stage2_min_speed: 0.0
+  stage2_min_speed: 0.30
   stage2_max_speed: 0.85
-  stage2_max_steering: 1.0
+  stage2_max_steering: 0.85
   stage3_scan_angles_deg: [-90.0, 90.0]
   stage3_safe_distance_m: 0.55
   stage3_retry_rotate_deg: -35.0
@@ -61,5 +61,6 @@ training:
   total_timesteps: 150000
   n_envs: 0
   policy_hidden_sizes: [64, 64]
+  ent_coef: 0.02
   curriculum_enabled: false
   output_dir: runs/baseline_ideal

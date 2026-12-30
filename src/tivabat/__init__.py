@@ -3,4 +3,4 @@
 from tivabat.config import TivaBatConfig
 
 __all__ = ["TivaBatConfig"]
-__version__ = "0.3.0"
+__version__ = "0.4.0"

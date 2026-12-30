@@ -27,16 +27,28 @@ import matplotlib.pyplot as plt
 
 
 STAGE_COLORS_RGB = {
-    1: (37, 99, 235),   # Blue - Stage 1 Cruise
-    2: (245, 158, 11),  # Amber - Stage 2 RL Avoid
-    3: (220, 38, 38),   # Red - Stage 3 Static-Wise Bat
+    1: (37, 99, 235),   # Blue - Stage 1: Bat in Flight
+    2: (245, 158, 11),  # Amber - Stage 2: Cautious Bat (<algo>)
+    3: (220, 38, 38),   # Red - Stage 3: Static-Wise Bat
 }
 
-STAGE_LABELS = {
-    1: "STAGE 1: CRUISE",
-    2: "STAGE 2: RL AVOID",
-    3: "STAGE 3: STATIC-WISE BAT",
-}
+
+def resolve_algo_name(policy_spec: str, cfg: TivaBatConfig) -> str:
+    """Human-readable algorithm name for Stage 2 ('Cautious Bat (<algo>)')."""
+    if policy_spec == "heuristic":
+        return "Heuristic"
+    if policy_spec == "random":
+        return "Random"
+    return cfg.training.algorithm.upper()
+
+
+def stage_badge_label(stage_id: int, algo_name: str) -> str:
+    """Return official TivaBat stage name for HUD badges and legends."""
+    if stage_id == 1:
+        return "Bat in Flight"
+    if stage_id == 2:
+        return f"Cautious Bat ({algo_name})"
+    return "Static-Wise Bat"
 
 
 def _get_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -151,6 +163,7 @@ def _compose_hud_frame(
     radar_rgb: np.ndarray,
     env: TivaBatEnv,
     title: str,
+    algo_name: str,
 ) -> np.ndarray:
     """Compose a 960x528 multi-camera HUD frame (top bar + 640x480 iso + 320x240 chase + 320x240 radar)."""
     hud_h = 48
@@ -163,8 +176,7 @@ def _compose_hud_frame(
     canvas.paste(Image.fromarray(radar_rgb), (640, hud_h + 240))
 
     draw = ImageDraw.Draw(canvas)
-    font_title = _get_font(15)
-    font_hud = _get_font(13)
+    font_title = _get_font(14)
     font_tag = _get_font(12)
 
     # Top HUD bar
@@ -173,15 +185,15 @@ def _compose_hud_frame(
     draw.line([(640, hud_h), (640, total_h)], fill=(51, 65, 85), width=2)
     draw.line([(640, hud_h + 240), (total_w, hud_h + 240)], fill=(51, 65, 85), width=2)
 
-    # Policy title
-    draw.text((12, 15), title[:20], fill=(248, 250, 252), font=font_title)
+    # Policy / scenario title (bounded cleanly to avoid badge overlap)
+    draw.text((10, 16), title[:18], fill=(248, 250, 252), font=font_title)
 
-    # Stage badge
+    # Stage badge with official TivaBat stage name
     stage_id = int(env.controller.stage)
     badge_col = STAGE_COLORS_RGB.get(stage_id, (37, 99, 235))
-    badge_txt = STAGE_LABELS.get(stage_id, f"STAGE {stage_id}")
-    draw.rounded_rectangle([(190, 9), (388, 39)], radius=6, fill=badge_col)
-    draw.text((199, 16), badge_txt, fill=(255, 255, 255), font=font_tag)
+    badge_txt = stage_badge_label(stage_id, algo_name)
+    draw.rounded_rectangle([(186, 9), (414, 39)], radius=6, fill=badge_col)
+    draw.text((196, 16), badge_txt, fill=(255, 255, 255), font=font_tag)
 
     # Live telemetry metrics (compact so all fields fit comfortably within 960px)
     dist_m = env.controller.last_distance_m
@@ -189,11 +201,11 @@ def _compose_hud_frame(
     spd = env._total_distance_m / max(env._sim_time, 1e-6)
     bat_v = env.drivetrain.last_state.battery_voltage_v
     hud_txt = (
-        f"Sonar: {dist_m:4.2f}m | Srv: {servo_deg:+5.1f}deg | "
+        f"Sonar:{dist_m:4.2f}m | Srv:{servo_deg:+5.1f}d | "
         f"{env._total_distance_m:4.1f}m ({spd:.2f}m/s) | "
         f"{bat_v:.2f}V | S3:{env._stage3_entries} | t={env._sim_time:4.1f}s"
     )
-    draw.text((398, 16), hud_txt, fill=(226, 232, 240), font=font_tag)
+    draw.text((424, 16), hud_txt, fill=(226, 232, 240), font=font_tag)
 
     # Camera corner labels
     draw.rectangle([(644, hud_h + 4), (748, hud_h + 22)], fill=(15, 23, 42))
@@ -213,12 +225,13 @@ def record_hud_demo_video(
     fps: int = 20,
     custom_arena: ArenaLayout | None = None,
 ) -> tuple[Path, dict[str, Any]]:
-    """Record a multi-cam (3D iso + chase-cam + live ultrasonic radar + HUD) MP4 video."""
+    """Record a multi-cam (3D iso + chase-cam + live 3D ultrasonic rays + radar + HUD) MP4 video."""
     run_cfg = cfg.model_copy(deep=True)
     if max_steps is not None:
         run_cfg.reward.max_episode_steps = max_steps
 
     policy_fn = load_policy_fn(policy_spec, run_cfg)
+    algo_name = resolve_algo_name(policy_spec, run_cfg)
     label = title or (Path(policy_spec).stem if policy_spec not in ("heuristic", "random") else policy_spec.upper())
 
     frames: list[np.ndarray] = []
@@ -236,52 +249,18 @@ def record_hud_demo_video(
         trail.append((x, y, int(env_ref.controller.stage)))
 
         renderers["iso"].update_scene(env_ref.data, camera="iso_overview")
+        env_ref.add_ultrasonic_rays_to_scene(renderers["iso"].scene)
         iso_rgb = renderers["iso"].render()
+
         renderers["chase"].update_scene(env_ref.data, camera="chase_cam")
+        env_ref.add_ultrasonic_rays_to_scene(renderers["chase"].scene)
         chase_rgb = renderers["chase"].render()
+
         radar_rgb = _draw_radar_minimap(env_ref, trail, width=320, height=240)
-        frames.append(_compose_hud_frame(iso_rgb, chase_rgb, radar_rgb, env_ref, label))
+        frames.append(_compose_hud_frame(iso_rgb, chase_rgb, radar_rgb, env_ref, label, algo_name))
 
-    env = TivaBatEnv(run_cfg, video_fps=fps, frame_callback=on_frame)
+    env = TivaBatEnv(run_cfg, video_fps=fps, frame_callback=on_frame, arena_override=custom_arena)
     try:
-        if custom_arena is not None:
-            # Inject custom showcase arena cleanly by patching generate_arena on this env instance
-            orig_build = env._build_scene
-
-            def _custom_build() -> None:
-                from tivabat.sim.domain_randomizer import sample_episode_randomization
-
-                env.episode_dr = sample_episode_randomization(env.cfg, env._rng)
-                env.arena_layout = custom_arena
-                xml_str, env.meta = build_mjcf(
-                    env.cfg,
-                    custom_arena,
-                    chassis_mass_override=env.episode_dr.chassis_mass_kg,
-                    wheel_friction_override=env.episode_dr.wheel_sliding_friction,
-                )
-                env.model = mujoco.MjModel.from_xml_string(xml_str)
-                env.data = mujoco.MjData(env.model)
-                env._wheel_qvel_ids = [
-                    int(env.model.jnt_dofadr[mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_JOINT, f"{w}_joint")])
-                    for w in ("wheel_fl", "wheel_rl", "wheel_fr", "wheel_rr")
-                ]
-                servo_jnt = mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_JOINT, "servo_yaw")
-                env._servo_qpos_id = int(env.model.jnt_qposadr[servo_jnt])
-                env._sensor_site_id = int(mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_SITE, "ultrasonic_origin"))
-                env._robot_geom_ids = {
-                    int(mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_GEOM, n)) for n in env.meta.robot_geom_names
-                }
-                env._obstacle_geom_ids = {
-                    int(mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_GEOM, n)) for n in env.meta.obstacle_geom_names
-                }
-                env._specular_geom_ids = {
-                    int(mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_GEOM, n)) for n in env.meta.specular_geom_names
-                }
-                mujoco.mj_forward(env.model, env.data)
-
-            env._build_scene = _custom_build  # type: ignore[method-assign]
-            _ = orig_build
-
         obs, info = env.reset(seed=seed)
         done = False
         ep_rew = 0.0
@@ -333,6 +312,7 @@ def record_side_by_side_showdown(
             trail.append((x, y, int(env_ref.controller.stage)))
 
             r_iso[0].update_scene(env_ref.data, camera="iso_overview")
+            env_ref.add_ultrasonic_rays_to_scene(r_iso[0].scene)
             iso_rgb = r_iso[0].render()
             radar = _draw_radar_minimap(env_ref, trail, width=480, height=200)
 
@@ -395,14 +375,14 @@ def record_stage3_deadend_showcase(
     policy_spec: str = "heuristic",
     fps: int = 20,
 ) -> tuple[Path, dict[str, Any]]:
-    """Dedicated U-shaped dead-end pocket showcase proving Stage 3 (Static-Wise Bat) escape live."""
+    """Dedicated U-shaped dead-end pocket showcase proving Static-Wise Bat (Stage 3) escape live."""
     hz = 0.25
     wt = 0.06
-    # Robot starts at (-0.15, 0.0) facing +X straight into a tight U-shaped dead-end pocket at x=+0.85
+    # Robot starts at (-0.05, 0.0) facing +X inside a U-pocket (back wall at +0.85, sides at +/-0.54 -> inner clear 0.48m < 0.55m safe!)
     obstacles = [
-        ArenaObstacle("u_back", "box", (0.85, 0.0, hz), (wt, 0.56, hz), 0.0, False, (0.72, 0.30, 0.26, 1.0)),
-        ArenaObstacle("u_left", "box", (0.25, 0.52, hz), (0.62, wt, hz), 0.0, False, (0.65, 0.42, 0.30, 1.0)),
-        ArenaObstacle("u_right", "box", (0.25, -0.52, hz), (0.62, wt, hz), 0.0, False, (0.65, 0.42, 0.30, 1.0)),
+        ArenaObstacle("u_back", "box", (0.85, 0.0, hz), (wt, 0.58, hz), 0.0, False, (0.72, 0.30, 0.26, 1.0)),
+        ArenaObstacle("u_left", "box", (0.25, 0.54, hz), (0.64, wt, hz), 0.0, False, (0.65, 0.42, 0.30, 1.0)),
+        ArenaObstacle("u_right", "box", (0.25, -0.54, hz), (0.64, wt, hz), 0.0, False, (0.65, 0.42, 0.30, 1.0)),
         ArenaObstacle("outer_pillar_1", "cylinder", (-1.1, 0.85, hz), (0.22, hz, 0.0), 0.0, True, (0.68, 0.78, 0.88, 1.0)),
         ArenaObstacle("outer_pillar_2", "cylinder", (-1.1, -0.85, hz), (0.22, hz, 0.0), 0.0, False, (0.72, 0.52, 0.34, 1.0)),
     ]
@@ -410,18 +390,16 @@ def record_stage3_deadend_showcase(
         size_m=4.6,
         wall_height_m=0.50,
         obstacles=obstacles,
-        spawn_xy=(-0.10, 0.0),
+        spawn_xy=(-0.05, 0.0),
         spawn_yaw_rad=0.0,
     )
     showcase_cfg = cfg.model_copy(deep=True)
     showcase_cfg.arena.size_m = 4.6
-    # Drive straight ahead inside Stage 2 on first pass so it enters the pocket cleanly if using heuristic,
-    # or run the user's policy directly
     return record_hud_demo_video(
         showcase_cfg,
         policy_spec=policy_spec,
         out_video_path=out_video_path,
-        title="STAGE 3 DEAD-END ESCAPE",
+        title="U-DEAD-END ESCAPE",
         seed=7,
         max_steps=95,
         fps=fps,
@@ -552,15 +530,16 @@ def plot_policy_brain_and_tivac_budget(
     fig, axes = plt.subplots(1, 2, figsize=(12.5, 5.2), dpi=135)
     extent = [grid_vals[0], grid_vals[-1], grid_vals[0], grid_vals[-1]]
 
+    algo_name = resolve_algo_name(policy_spec, cfg)
     im0 = axes[0].imshow(steer_map, origin="lower", extent=extent, cmap="RdBu", vmin=-1.0, vmax=1.0, aspect="auto")
     axes[0].plot([0.2, 2.2], [0.2, 2.2], "k--", alpha=0.5, lw=1.2)
-    axes[0].set_title("Stage-2 Steering Decision (+Left Blue / -Right Red)")
+    axes[0].set_title(f"Cautious Bat ({algo_name}) Steering (+Left Blue / -Right Red)")
     axes[0].set_xlabel("Right-Side Ultrasonic Clearance (m)")
     axes[0].set_ylabel("Left-Side Ultrasonic Clearance (m)")
     fig.colorbar(im0, ax=axes[0], label="Steering Command")
 
     im1 = axes[1].imshow(throt_map, origin="lower", extent=extent, cmap="viridis", vmin=0.0, vmax=cfg.stages.stage2_max_speed, aspect="auto")
-    axes[1].set_title("Stage-2 Throttle Decision (Front Obstacle at 0.65m)")
+    axes[1].set_title(f"Cautious Bat ({algo_name}) Throttle (Front Obstacle at 0.65m)")
     axes[1].set_xlabel("Right-Side Ultrasonic Clearance (m)")
     axes[1].set_ylabel("Left-Side Ultrasonic Clearance (m)")
     fig.colorbar(im1, ax=axes[1], label="Throttle Command")

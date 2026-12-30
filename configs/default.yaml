@@ -40,12 +40,12 @@ drivetrain:
 
 servo:
   enable_realistic_servo: true
-  mount_pos_xyz: [0.095, 0.0, 0.055]
+  mount_pos_xyz: [0.092, 0.0, 0.068]
   min_angle_deg: -100.0
   max_angle_deg: 100.0
-  slew_rate_deg_per_sec: 380.0
-  settling_time_sec: 0.035
-  command_latency_sec: 0.020
+  slew_rate_deg_per_sec: 250.0
+  settling_time_sec: 0.060
+  command_latency_sec: 0.025
   zero_offset_deg: 0.0
   backlash_deg: 1.5
 
@@ -53,7 +53,7 @@ ultrasonic:
   enable_realistic_acoustics: true
   min_range_m: 0.03
   max_range_m: 4.0
-  ping_cycle_sec: 0.055
+  ping_cycle_sec: 0.060
   echo_latency_sec: 0.015
   cone_half_angle_deg: 12.5
   cone_rings: 2
@@ -70,14 +70,15 @@ ultrasonic:
 stages:
   d_stage2_enter_m: 0.95
   d_stage2_exit_m: 1.10
-  d_critical_m: 0.28
+  d_critical_m: 0.36
   stage1_speed: 1.0
   # Angle convention: 0 = forward, negative = right (CW), positive = left (CCW)
   stage1_scan_angles_deg: [0.0]
+  # Stage 2 (Cautious Bat): minimum speed 0.30 keeps forward arc motion (no static spin)
   stage2_scan_angles_deg: [-45.0, -22.5, 0.0, 22.5, 45.0]
-  stage2_min_speed: 0.0
+  stage2_min_speed: 0.30
   stage2_max_speed: 0.85
-  stage2_max_steering: 1.0
+  stage2_max_steering: 0.85
   # Stage 3 ("Static-Wise Bat"): scans in priority order (right -90 deg before left +90 deg)
   stage3_scan_angles_deg: [-90.0, 90.0]
   stage3_safe_distance_m: 0.55
@@ -119,6 +120,8 @@ reward:
   clearance_penalty_weight: 0.4
   smoothness_penalty_weight: 0.05
   stage1_cruise_bonus_per_m: 0.75
+  stage1_cruise_reward_cap: 6.0
+  stage2_step_penalty: -0.08
   max_episode_steps: 250
   max_episode_sim_time_sec: 30.0
 
@@ -137,7 +140,7 @@ training:
   n_steps: 512
   gamma: 0.99
   gae_lambda: 0.95
-  ent_coef: 0.01
+  ent_coef: 0.02
   seed: 42
   eval_freq: 25000
   n_eval_episodes: 10

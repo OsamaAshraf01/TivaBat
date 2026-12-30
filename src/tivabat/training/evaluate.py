@@ -67,13 +67,20 @@ def load_policy_fn(
     return lambda obs: np.asarray(model.predict(obs, deterministic=True)[0], dtype=np.float32)
 
 
-def save_telemetry_plot(telemetry: EpisodeTelemetry, cfg: TivaBatConfig, out_path: str | Path) -> Path:
+def save_telemetry_plot(
+    telemetry: EpisodeTelemetry,
+    cfg: TivaBatConfig,
+    out_path: str | Path,
+    *,
+    algo_name: str | None = None,
+) -> Path:
     """Render a 4-panel diagnostic telemetry figure (2D path + cone rays, distance, controls, battery)."""
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     samples = telemetry.samples
     if not samples:
         raise ValueError("Cannot plot empty telemetry")
+    stage2_name = f"Cautious Bat ({algo_name or cfg.training.algorithm.upper()})"
 
     t = np.array([s.sim_time for s in samples])
     xs = np.array([s.x for s in samples])
@@ -129,7 +136,7 @@ def save_telemetry_plot(telemetry: EpisodeTelemetry, cfg: TivaBatConfig, out_pat
     ax.scatter([xs[0]], [ys[0]], color="#16a34a", s=65, zorder=5, label="Start")
     ax.scatter([xs[-1]], [ys[-1]], color="#111827", marker="X", s=70, zorder=5, label="End")
     ax.set_aspect("equal")
-    ax.set_title("Trajectory (Blue=S1, Orange=S2, Red=S3) & Ultrasonic Cone Rays")
+    ax.set_title(f"Trajectory: Blue=Bat in Flight | Amber={stage2_name} | Red=Static-Wise Bat", fontsize=9.5)
     ax.set_xlabel("X (m)")
     ax.set_ylabel("Y (m)")
     ax.legend(loc="upper right", fontsize=8)
@@ -139,8 +146,8 @@ def save_telemetry_plot(telemetry: EpisodeTelemetry, cfg: TivaBatConfig, out_pat
     ax = axes[0, 1]
     ax.plot(t, true_dists, color="#64748b", lw=1.1, alpha=0.7, label="True min dist")
     ax.plot(t, dists, color="#0f766e", lw=1.5, label="Measured HC-SR04")
-    ax.axhline(cfg.stages.d_stage2_enter_m, color="#f59e0b", ls="--", lw=1.2, label="Stage 2 enter")
-    ax.axhline(cfg.stages.d_critical_m, color="#dc2626", ls="--", lw=1.2, label="Stage 3 critical")
+    ax.axhline(cfg.stages.d_stage2_enter_m, color="#f59e0b", ls="--", lw=1.2, label=f"{stage2_name} enter")
+    ax.axhline(cfg.stages.d_critical_m, color="#dc2626", ls="--", lw=1.2, label="Static-Wise Bat critical")
     ax.set_ylim(0.0, min(cfg.ultrasonic.max_range_m + 0.1, 3.0))
     ax.set_title("Ultrasonic Distance vs. Time")
     ax.set_xlabel("Sim Time (s)")
@@ -165,12 +172,13 @@ def save_telemetry_plot(telemetry: EpisodeTelemetry, cfg: TivaBatConfig, out_pat
 
     # Panel 4: Active stage & battery terminal voltage
     ax = axes[1, 1]
-    ax.step(t, stages, where="post", color="#dc2626", lw=1.8, label="Control Stage (1/2/3)")
+    ax.step(t, stages, where="post", color="#dc2626", lw=1.8, label="Active Bat Stage")
     ax.set_yticks([1, 2, 3])
+    ax.set_yticklabels(["Bat in Flight", f"Cautious\n({algo_name or cfg.training.algorithm.upper()})", "Static-Wise\nBat"], fontsize=8)
     ax.set_ylim(0.6, 3.4)
     ax2 = ax.twinx()
     ax2.plot(t, bat_v, color="#0284c7", lw=1.3, alpha=0.85, label="Battery Voltage (V)")
-    ax.set_title("Active Control Stage & Battery Sag")
+    ax.set_title("Active Stage & Battery Sag")
     ax.set_xlabel("Sim Time (s)")
     ax.set_ylabel("Stage", color="#dc2626")
     ax2.set_ylabel("Battery Terminal (V)", color="#0284c7")
@@ -231,7 +239,8 @@ def evaluate_policy(
                 imageio.mimsave(str(vout), env.video_frames, fps=env.video_fps)
 
             if record_this_telem and env.telemetry.samples:
-                save_telemetry_plot(env.telemetry, cfg, telemetry_plot_path)  # type: ignore[arg-type]
+                algo_lbl = "Heuristic" if policy_spec == "heuristic" else ("Random" if policy_spec == "random" else cfg.training.algorithm.upper())
+                save_telemetry_plot(env.telemetry, cfg, telemetry_plot_path, algo_name=algo_lbl)  # type: ignore[arg-type]
         finally:
             env.close()
 

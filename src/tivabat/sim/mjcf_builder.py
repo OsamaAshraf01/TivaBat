@@ -115,11 +115,13 @@ def build_mjcf(
         reflectance="0.08",
     )
     ET.SubElement(asset, "material", name="chassis_mat", rgba="0.14 0.36 0.68 1.0", specular="0.3", shininess="0.4")
-    ET.SubElement(asset, "material", name="wheel_mat", rgba="0.12 0.12 0.14 1.0", specular="0.1")
-    ET.SubElement(asset, "material", name="rim_mat", rgba="0.92 0.72 0.12 1.0")
-    ET.SubElement(asset, "material", name="servo_mat", rgba="0.10 0.55 0.85 1.0")
-    ET.SubElement(asset, "material", name="sensor_mat", rgba="0.82 0.86 0.90 1.0", specular="0.6")
-    ET.SubElement(asset, "material", name="board_mat", rgba="0.72 0.12 0.14 1.0")  # Tiva C red PCB!
+    ET.SubElement(asset, "material", name="wheel_mat", rgba="0.16 0.17 0.20 1.0", specular="0.15")
+    ET.SubElement(asset, "material", name="rim_mat", rgba="0.98 0.78 0.10 1.0", specular="0.3")
+    ET.SubElement(asset, "material", name="tread_mark_mat", rgba="0.95 0.95 0.98 1.0")
+    ET.SubElement(asset, "material", name="servo_mat", rgba="0.06 0.42 0.88 1.0", specular="0.35")
+    ET.SubElement(asset, "material", name="sensor_mat", rgba="0.92 0.95 0.98 1.0", specular="0.85", shininess="0.8")
+    ET.SubElement(asset, "material", name="pointer_mat", rgba="1.0 0.45 0.05 1.0", specular="0.4")
+    ET.SubElement(asset, "material", name="board_mat", rgba="0.78 0.12 0.14 1.0")  # Tiva C red PCB!
 
     world = ET.SubElement(root, "worldbody")
     ET.SubElement(world, "light", pos="0 0 5.0", dir="0 0 -1", directional="true", castshadow="false")
@@ -218,14 +220,14 @@ def build_mjcf(
     )
     ET.SubElement(robot_body, "freejoint", name="robot_root")
 
-    # Chase camera attached to robot
+    # Chase camera attached to robot (closer rear-top framing showing spinning wheels & sweeping HC-SR04 turret)
     ET.SubElement(
         robot_body,
         "camera",
         name="chase_cam",
-        pos="-0.75 0.0 0.55",
-        xyaxes="0 -1 0 0.55 0 0.835",
-        fovy="55",
+        pos="-0.46 0.0 0.36",
+        xyaxes="0 -1 0 0.441 0 0.897",
+        fovy="54",
     )
 
     robot_geoms: set[str] = set()
@@ -297,19 +299,32 @@ def build_mjcf(
             friction=f"{mu_slide:.4f} {c.wheel_torsional_friction:.5f} {c.wheel_rolling_friction:.5f}",
             condim="4",
         )
-        # Visual spoke marker so rotation is visible in videos
+        # High-contrast cross spokes & tread markers so wheel rotation and slip are unmistakable in videos
         ET.SubElement(
             wb,
             "geom",
-            name=f"{wname}_rim_vis",
+            name=f"{wname}_rim_vis_a",
             type="box",
             group="1",
             pos="0 0 0",
-            size=f"{c.wheel_radius_m * 0.75:.5f} {c.wheel_width_m * 0.52:.5f} {c.wheel_radius_m * 0.14:.5f}",
+            size=f"{c.wheel_radius_m * 1.01:.5f} {c.wheel_width_m * 0.55:.5f} {c.wheel_radius_m * 0.16:.5f}",
             material="rim_mat",
             contype="0",
             conaffinity="0",
-            mass="0.0005",
+            mass="0.0004",
+        )
+        ET.SubElement(
+            wb,
+            "geom",
+            name=f"{wname}_rim_vis_b",
+            type="box",
+            group="1",
+            pos="0 0 0",
+            size=f"{c.wheel_radius_m * 0.16:.5f} {c.wheel_width_m * 0.55:.5f} {c.wheel_radius_m * 1.01:.5f}",
+            material="tread_mark_mat",
+            contype="0",
+            conaffinity="0",
+            mass="0.0004",
         )
         robot_geoms.add(f"{wname}_geom")
         wheel_geoms.add(f"{wname}_geom")
@@ -331,19 +346,32 @@ def build_mjcf(
         range=f"{s.min_angle_deg * 3.14159265 / 180.0:.5f} {s.max_angle_deg * 3.14159265 / 180.0:.5f}",
         damping="0.002",
     )
-    # Servo bracket & HC-SR04 visual geometry (no collision, group 1)
+    # Servo pedestal, recognizable blue HC-SR04 PCB, twin chrome transducers & top heading arrow (group 1)
+    ET.SubElement(
+        servo_body,
+        "geom",
+        name="servo_pedestal_vis",
+        type="cylinder",
+        group="1",
+        pos="0.0 0.0 -0.018",
+        size="0.014 0.018",
+        material="wheel_mat",
+        contype="0",
+        conaffinity="0",
+        mass="0.008",
+    )
     ET.SubElement(
         servo_body,
         "geom",
         name="servo_bracket_vis",
         type="box",
         group="1",
-        pos="0.0 0.0 0.0",
-        size="0.012 0.022 0.012",
+        pos="0.004 0.0 0.006",
+        size="0.008 0.032 0.016",
         material="servo_mat",
         contype="0",
         conaffinity="0",
-        mass="0.015",
+        mass="0.012",
     )
     ET.SubElement(
         servo_body,
@@ -351,13 +379,13 @@ def build_mjcf(
         name="ultrasonic_left_eye",
         type="cylinder",
         group="1",
-        pos="0.015 0.011 0.004",
+        pos="0.018 0.016 0.006",
         quat="0.7071068 0 0.7071068 0",
-        size="0.007 0.005",
+        size="0.011 0.009",
         material="sensor_mat",
         contype="0",
         conaffinity="0",
-        mass="0.002",
+        mass="0.003",
     )
     ET.SubElement(
         servo_body,
@@ -365,22 +393,36 @@ def build_mjcf(
         name="ultrasonic_right_eye",
         type="cylinder",
         group="1",
-        pos="0.015 -0.011 0.004",
+        pos="0.018 -0.016 0.006",
         quat="0.7071068 0 0.7071068 0",
-        size="0.007 0.005",
+        size="0.011 0.009",
         material="sensor_mat",
         contype="0",
         conaffinity="0",
-        mass="0.002",
+        mass="0.003",
+    )
+    # High-visibility orange heading bar on top of turret so sweep direction is obvious from rear/top views
+    ET.SubElement(
+        servo_body,
+        "geom",
+        name="servo_heading_pointer",
+        type="box",
+        group="1",
+        pos="0.022 0.0 0.026",
+        size="0.026 0.005 0.004",
+        material="pointer_mat",
+        contype="0",
+        conaffinity="0",
+        mass="0.001",
     )
     # Site marking the exact acoustic emission origin (+X along servo heading)
     ET.SubElement(
         servo_body,
         "site",
         name="ultrasonic_origin",
-        pos="0.020 0.0 0.004",
-        size="0.004",
-        rgba="0.1 0.9 0.2 0.9",
+        pos="0.028 0.0 0.006",
+        size="0.005",
+        rgba="0.1 0.95 0.25 0.95",
     )
 
     # Actuators: 4 independent torque motors + 1 servo visual tracker

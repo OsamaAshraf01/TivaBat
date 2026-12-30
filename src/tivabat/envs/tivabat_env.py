@@ -74,6 +74,7 @@ class TivaBatEnv(gym.Env):
         record_video_frames: bool = False,
         video_fps: int = 25,
         frame_callback: Callable[["TivaBatEnv"], None] | None = None,
+        arena_override: ArenaLayout | None = None,
     ) -> None:
         super().__init__()
         self.cfg = cfg.model_copy(deep=True) if cfg is not None else TivaBatConfig()
@@ -83,6 +84,7 @@ class TivaBatEnv(gym.Env):
         self.record_video_frames = record_video_frames
         self.video_fps = max(1, int(video_fps))
         self.frame_callback = frame_callback
+        self.arena_override = arena_override
 
         # Action space: normalized (raw_throttle, raw_steering) in [-1, 1]^2
         self.action_space = spaces.Box(
@@ -159,7 +161,9 @@ class TivaBatEnv(gym.Env):
             self.renderer = None
 
         self.episode_dr = sample_episode_randomization(self.cfg, self._rng)
-        self.arena_layout = generate_arena(self.cfg.arena, self._rng)
+        self.arena_layout = (
+            self.arena_override if self.arena_override is not None else generate_arena(self.cfg.arena, self._rng)
+        )
         xml_str, self.meta = build_mjcf(
             self.cfg,
             self.arena_layout,
@@ -573,7 +577,7 @@ class TivaBatEnv(gym.Env):
         forward_disp = dx * math.cos(yaw0) + dy * math.sin(yaw0)
         self._total_distance_m += math.hypot(dx, dy)
 
-        reward = rw.forward_velocity_weight * forward_disp
+        reward = rw.forward_velocity_weight * forward_disp + rw.stage2_step_penalty
         if self._mark_cell_visited(x1, y1):
             reward += rw.exploration_cell_bonus
 
@@ -604,10 +608,10 @@ class TivaBatEnv(gym.Env):
             self.servo.command(next_angle, self._sim_time)
 
             # If Stage 2 cleared the obstacle and promoted to Stage 1, execute Stage 1 cruise internally
-            # and credit its forward progress directly to the Stage 2 action that cleared into open space!
+            # and credit its capped forward progress directly to the Stage 2 action that cleared into open space!
             if new_stage == ControlStage.STAGE_1_CRUISE and not entered_stage3:
                 s1_rew, s1_col, s1_entered_s3 = self._execute_stage1_cruise()
-                reward += s1_rew
+                reward += min(s1_rew, rw.stage1_cruise_reward_cap)
                 if s1_col:
                     self._collided = True
                     reward += rw.collision_penalty
@@ -661,6 +665,36 @@ class TivaBatEnv(gym.Env):
             "battery_voltage_v": self.drivetrain.last_state.battery_voltage_v,
         }
 
+    def add_ultrasonic_rays_to_scene(self, scene: mujoco.MjvScene, max_vis_dist: float = 2.2) -> None:
+        """Overlay live 3D ultrasonic cone beam rays directly into a MuJoCo MjvScene."""
+        reading = self._last_reading
+        if reading is None:
+            return
+        origin = reading.ray_origin
+        d_crit = self.cfg.stages.d_critical_m
+        d_s2 = self.cfg.stages.d_stage2_enter_m
+        identity_mat = np.eye(3, dtype=np.float64).ravel()
+        zero_vec = np.zeros(3, dtype=np.float64)
+        for idx, (rdir, rdist) in enumerate(zip(reading.ray_dirs, reading.ray_distances)):
+            if scene.ngeom >= scene.maxgeom:
+                break
+            d_vis = min(float(rdist), max_vis_dist)
+            if d_vis < 0.01:
+                continue
+            end = origin + rdir * d_vis
+            if rdist < d_crit:
+                rgba = np.array([0.98, 0.20, 0.20, 0.78 if idx == 0 else 0.42], dtype=np.float32)
+            elif rdist < d_s2:
+                rgba = np.array([0.98, 0.72, 0.10, 0.78 if idx == 0 else 0.38], dtype=np.float32)
+            else:
+                rgba = np.array([0.12, 0.92, 0.45, 0.72 if idx == 0 else 0.30], dtype=np.float32)
+            radius = 0.0045 if idx == 0 else 0.0025
+            geom = scene.geoms[scene.ngeom]
+            mujoco.mjv_initGeom(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, zero_vec, zero_vec, identity_mat, rgba)
+            geom.label = ""
+            mujoco.mjv_connector(geom, mujoco.mjtGeom.mjGEOM_CAPSULE, radius, origin, end)
+            scene.ngeom += 1
+
     def render(self) -> np.ndarray | None:
         if self.model is None or self.data is None:
             return None
@@ -671,6 +705,7 @@ class TivaBatEnv(gym.Env):
                 width=self.cfg.sim.render_width,
             )
         self.renderer.update_scene(self.data, camera=self.camera_name)
+        self.add_ultrasonic_rays_to_scene(self.renderer.scene)
         return self.renderer.render()
 
     def close(self) -> None:

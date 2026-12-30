@@ -127,3 +127,15 @@ def test_stage1_internal_and_unmeasured_sweep_masking() -> None:
         assert info["stage"] == 2 or info["sim_time_sec"] >= cfg.reward.max_episode_sim_time_sec
     finally:
         env.close()
+
+
+def test_deadend_showcase_moves_and_triggers_static_wise_bat(tmp_path: Path) -> None:
+    from tivabat.training.demo import record_stage3_deadend_showcase
+
+    cfg = TivaBatConfig.from_yaml(ROOT / "configs/default.yaml")
+    cfg.domain_randomization.enabled = False
+    vid_out = tmp_path / "deadend.mp4"
+    _, info = record_stage3_deadend_showcase(cfg, vid_out, policy_spec="heuristic", fps=10)
+    assert vid_out.exists() and vid_out.stat().st_size > 20_000
+    assert info["total_distance_m"] > 0.8
+    assert info["stage3_entries"] >= 1

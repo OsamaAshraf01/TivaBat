@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tivabat"
-version = "0.3.0"
+version = "0.4.0"
 description = "High-fidelity MuJoCo RL simulation engine for a 4WD Tiva C ultrasonic robot with 3-stage control"
 readme = "README.md"
 requires-python = ">=3.11"

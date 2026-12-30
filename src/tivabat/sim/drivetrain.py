@@ -128,9 +128,9 @@ class L298NDrivetrain:
         for _ in range(3):
             for i in range(4):
                 if u[i] == 0.0:
-                    # Freewheeling/coast when duty is inside deadband
+                    # Active L298N short-brake (IN1=IN2=HIGH): back-EMF brakes wheel smoothly to rest
                     v_applied[i] = 0.0
-                    currents[i] = 0.0
+                    currents[i] = (-self._ke * omegas[i]) / r_m
                     continue
                 v_drop = v_drop_min + v_drop_k * abs(currents[i])
                 v_avail = max(0.0, v_bat - v_drop)
