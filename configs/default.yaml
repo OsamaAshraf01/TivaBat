@@ -111,19 +111,21 @@ arena:
   min_spawn_clearance_m: 0.65
 
 reward:
-  forward_velocity_weight: 2.0
-  exploration_cell_bonus: 0.35
+  forward_velocity_weight: 2.5
+  exploration_cell_bonus: 0.45
   exploration_cell_size_m: 0.45
   stage3_entry_penalty: -8.0
   collision_penalty: -20.0
   clearance_penalty_weight: 0.4
   smoothness_penalty_weight: 0.05
-  stage1_speed_bonus: 0.25
-  max_episode_steps: 400
+  stage1_cruise_bonus_per_m: 0.75
+  max_episode_steps: 250
+  max_episode_sim_time_sec: 30.0
 
 observation:
   action_history_len: 4
   max_reading_age_sec: 2.5
+  obs_max_range_m: 2.0
 
 training:
   algorithm: ppo

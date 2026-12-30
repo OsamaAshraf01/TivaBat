@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 from pathlib import Path
 from typing import Any, Callable
@@ -21,10 +22,13 @@ from matplotlib.transforms import Affine2D
 
 
 def heuristic_stage2_policy(obs: np.ndarray, cfg: TivaBatConfig) -> np.ndarray:
-    """Lightweight heuristic Stage-2 baseline (steers toward side with larger sweep-buffer clearance)."""
+    """Lightweight heuristic Stage-2 baseline (steers toward side with larger valid sweep clearance)."""
     angles = np.asarray(cfg.stages.stage2_scan_angles_deg, dtype=np.float64)
     n = len(angles)
-    dists = np.asarray(obs[: 2 * n : 2], dtype=np.float64)
+    raw_dists = np.asarray(obs[0 : 2 * n : 2], dtype=np.float64)
+    ages = np.asarray(obs[1 : 2 * n : 2], dtype=np.float64)
+    # Treat unmeasured/stale slots as neutral (0.5) until actually scanned
+    dists = np.where(ages >= 0.99, 0.5, raw_dists)
 
     right_mask = angles < -1e-3
     left_mask = angles > 1e-3
@@ -36,9 +40,9 @@ def heuristic_stage2_policy(obs: np.ndarray, cfg: TivaBatConfig) -> np.ndarray:
 
     # Positive steering = LEFT (+yaw), negative steering = RIGHT (-yaw)
     steering = float(np.clip(2.2 * (left_clear - right_clear), -1.0, 1.0))
-    if abs(steering) < 0.15 and center_clear < 0.25:
+    if abs(steering) < 0.15 and center_clear < 0.45:
         steering = -0.85  # Prefer right bias on tie
-    throttle = float(np.clip(2.0 * center_clear - 0.5, -0.4, 0.8))
+    throttle = float(np.clip(1.6 * center_clear - 0.3, -0.3, 0.85))
     return np.array([throttle, steering], dtype=np.float32)
 
 
@@ -55,8 +59,11 @@ def load_policy_fn(
 
     from stable_baselines3 import PPO, SAC
 
-    cls = PPO if cfg.training.algorithm == "ppo" else SAC
-    model = cls.load(policy_spec)
+    if cfg.training.algorithm == "ppo":
+        # Small MLP PPO inference runs cleanly on CPU without GPU transfer overhead/warnings
+        model = PPO.load(policy_spec, device="cpu")
+    else:
+        model = SAC.load(policy_spec, device="auto")
     return lambda obs: np.asarray(model.predict(obs, deterministic=True)[0], dtype=np.float32)
 
 
@@ -183,9 +190,10 @@ def evaluate_policy(
     seed: int = 123,
     video_path: str | Path | None = None,
     telemetry_plot_path: str | Path | None = None,
+    metrics_json_path: str | Path | None = None,
     camera_name: str = "iso_overview",
 ) -> dict[str, Any]:
-    """Run deterministic evaluation episodes, optionally saving an MP4 video & telemetry chart."""
+    """Run deterministic evaluation episodes, optionally saving MP4 video, telemetry chart & JSON metrics."""
     policy_fn = load_policy_fn(policy_spec, cfg)
     rewards, collisions, s3_entries, dists, speeds, s1_fracs = [], [], [], [], [], []
 
@@ -227,7 +235,9 @@ def evaluate_policy(
         finally:
             env.close()
 
-    return {
+    metrics: dict[str, Any] = {
+        "policy": str(policy_spec),
+        "arena_level": cfg.arena.level,
         "episodes": n_episodes,
         "mean_reward": float(np.mean(rewards)),
         "collision_rate": float(np.mean(collisions)),
@@ -236,6 +246,11 @@ def evaluate_policy(
         "mean_speed_mps": float(np.mean(speeds)),
         "mean_stage1_fraction": float(np.mean(s1_fracs)),
     }
+    if metrics_json_path is not None:
+        mout = Path(metrics_json_path)
+        mout.parent.mkdir(parents=True, exist_ok=True)
+        mout.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    return metrics
 
 
 def main() -> None:

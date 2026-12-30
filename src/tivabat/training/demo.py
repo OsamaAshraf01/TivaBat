@@ -498,7 +498,7 @@ def plot_policy_brain_and_tivac_budget(
     angles = np.asarray(cfg.stages.stage2_scan_angles_deg, dtype=np.float64)
     n_slots = len(angles)
     k_hist = cfg.observation.action_history_len
-    max_r = cfg.ultrasonic.max_range_m
+    max_r = cfg.observation.obs_max_range_m
 
     grid_vals = np.linspace(0.20, 2.20, 25)
     steer_map = np.zeros((len(grid_vals), len(grid_vals)), dtype=np.float64)

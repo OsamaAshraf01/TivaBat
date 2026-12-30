@@ -208,15 +208,18 @@ class ArenaConfig(BaseModel):
 class RewardConfig(BaseModel):
     """Reward shaping weights for Stage 2 RL cruising & obstacle avoidance."""
 
-    forward_velocity_weight: float = Field(2.0, description="Reward per meter of forward displacement along heading")
-    exploration_cell_bonus: float = Field(0.35, description="One-time bonus for entering a new spatial grid cell")
+    forward_velocity_weight: float = Field(2.5, description="Reward per meter of forward displacement along heading")
+    exploration_cell_bonus: float = Field(0.45, description="One-time bonus for entering a new spatial grid cell")
     exploration_cell_size_m: float = Field(0.45, gt=0.1, description="Grid cell size for exploration bonus (m)")
     stage3_entry_penalty: float = Field(-8.0, description="Heavy penalty whenever Stage 3 is triggered")
     collision_penalty: float = Field(-20.0, description="Terminal penalty on physical chassis collision")
     clearance_penalty_weight: float = Field(0.4, ge=0.0, description="Smooth penalty when approaching d_critical")
     smoothness_penalty_weight: float = Field(0.05, ge=0.0, description="Penalty on rapid action changes")
-    stage1_speed_bonus: float = Field(0.25, description="Small per-step bonus while safely cruising in Stage 1")
-    max_episode_steps: int = Field(400, gt=10, description="Maximum RL steps per episode")
+    stage1_cruise_bonus_per_m: float = Field(
+        0.75, ge=0.0, description="Bonus per meter cruised safely in Stage 1 (credited to clearing Stage-2 action)"
+    )
+    max_episode_steps: int = Field(250, gt=10, description="Maximum Stage-2 RL decision steps per episode")
+    max_episode_sim_time_sec: float = Field(30.0, gt=2.0, description="Maximum simulated wall time per episode (s)")
 
 
 class ObservationConfig(BaseModel):
@@ -224,6 +227,9 @@ class ObservationConfig(BaseModel):
 
     action_history_len: int = Field(4, ge=1, le=16, description="Number of past (throttle, steering) actions included")
     max_reading_age_sec: float = Field(2.5, gt=0.2, description="Age normalization cap for sweep buffer slots (s)")
+    obs_max_range_m: float = Field(
+        2.0, gt=0.5, description="Distance normalization cap in obs so near/mid obstacles span full [0, 1] range"
+    )
 
 
 class SimConfig(BaseModel):

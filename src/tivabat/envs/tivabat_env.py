@@ -116,13 +116,15 @@ class TivaBatEnv(gym.Env):
         self.arena_layout: ArenaLayout | None = None
         self.episode_dr: EpisodeRandomization | None = None
 
-        # Cached MuJoCo IDs
+        # Cached MuJoCo IDs & reusable buffers (avoids per-substep string lookups/allocs)
         self._wheel_qvel_ids: list[int] = []
         self._servo_qpos_id: int = 0
+        self._servo_qvel_id: int = 0
         self._sensor_site_id: int = 0
         self._robot_geom_ids: set[int] = set()
         self._obstacle_geom_ids: set[int] = set()
         self._specular_geom_ids: set[int] = set()
+        self._force_buf = np.zeros(6, dtype=np.float64)
 
         # Episode tracking
         self._rng = np.random.default_rng(self.cfg.training.seed)
@@ -133,8 +135,9 @@ class TivaBatEnv(gym.Env):
         self._prev_action = np.zeros(2, dtype=np.float64)
         self._visited_cells: set[tuple[int, int]] = set()
         self._total_distance_m: float = 0.0
-        self._stage1_steps: int = 0
-        self._stage2_steps: int = 0
+        self._stage1_time_sec: float = 0.0
+        self._stage2_time_sec: float = 0.0
+        self._stage3_time_sec: float = 0.0
         self._stage3_entries: int = 0
         self._collided: bool = False
         self._last_reading: UltrasonicReading | None = None
@@ -173,6 +176,7 @@ class TivaBatEnv(gym.Env):
         ]
         servo_jnt = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "servo_yaw")
         self._servo_qpos_id = int(self.model.jnt_qposadr[servo_jnt])
+        self._servo_qvel_id = int(self.model.jnt_dofadr[servo_jnt])
         self._sensor_site_id = int(mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "ultrasonic_origin"))
 
         self._robot_geom_ids = {
@@ -204,7 +208,6 @@ class TivaBatEnv(gym.Env):
 
     def _check_collision(self) -> bool:
         assert self.model is not None and self.data is not None
-        force_buf = np.zeros(6, dtype=np.float64)
         thresh = self.cfg.sim.collision_force_threshold_n
         for i in range(self.data.ncon):
             con = self.data.contact[i]
@@ -216,8 +219,8 @@ class TivaBatEnv(gym.Env):
                 continue
             if con.dist < -0.002:
                 return True
-            mujoco.mj_contactForce(self.model, self.data, i, force_buf)
-            if float(np.linalg.norm(force_buf[:3])) >= thresh:
+            mujoco.mj_contactForce(self.model, self.data, i, self._force_buf)
+            if float(np.linalg.norm(self._force_buf[:3])) >= thresh:
                 return True
         return False
 
@@ -275,7 +278,7 @@ class TivaBatEnv(gym.Env):
         self.data.ctrl[4] = servo_rad
         # Keep physical servo head synchronized tightly with modeled servo dynamics
         self.data.qpos[self._servo_qpos_id] = servo_rad
-        self.data.qvel[self.model.jnt_dofadr[mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "servo_yaw")]] = 0.0
+        self.data.qvel[self._servo_qvel_id] = 0.0
 
         mujoco.mj_step(self.model, self.data)
         self._maybe_capture_video_frame()
@@ -283,7 +286,7 @@ class TivaBatEnv(gym.Env):
 
     def _do_ultrasonic_ping(self) -> UltrasonicReading:
         assert self.model is not None and self.data is not None
-        mujoco.mj_forward(self.model, self.data)
+        mujoco.mj_kinematics(self.model, self.data)
         reading = self.ultrasonic.measure(
             self.model,
             self.data,
@@ -378,16 +381,67 @@ class TivaBatEnv(gym.Env):
 
         return False
 
+    def _execute_stage1_cruise(self) -> tuple[float, bool, bool]:
+        """Run hardcoded Stage 1 (max-speed open-space cruise) internally until Stage 2/3 or episode limit.
+
+        Returns:
+            (accumulated_reward, collided, entered_stage3)
+        """
+        rw = self.cfg.reward
+        throttle = self.cfg.stages.stage1_speed
+        steering = 0.0
+        acc_reward = 0.0
+        entered_s3 = False
+
+        while (
+            self.controller.stage == ControlStage.STAGE_1_CRUISE
+            and self._sim_time < rw.max_episode_sim_time_sec
+        ):
+            t0 = self._sim_time
+            x0, y0, yaw0 = self._get_robot_pose()
+            reading, collided = self._step_until_next_ping(throttle, steering)
+            x1, y1, _ = self._get_robot_pose()
+            self._stage1_time_sec += max(0.0, self._sim_time - t0)
+
+            dx, dy = x1 - x0, y1 - y0
+            forward_disp = dx * math.cos(yaw0) + dy * math.sin(yaw0)
+            self._total_distance_m += math.hypot(dx, dy)
+
+            acc_reward += (rw.forward_velocity_weight + rw.stage1_cruise_bonus_per_m) * forward_disp
+            if self._mark_cell_visited(x1, y1):
+                acc_reward += rw.exploration_cell_bonus
+
+            if collided:
+                return acc_reward, True, False
+
+            if reading is not None:
+                _, next_angle, entered_s3 = self.controller.process_normal_ping(
+                    reading.distance_m,
+                    self.servo.commanded_angle_deg,
+                    self._sim_time,
+                    self.cfg.observation.max_reading_age_sec,
+                )
+                self.servo.command(next_angle, self._sim_time)
+                if entered_s3:
+                    return acc_reward, False, True
+
+        return acc_reward, False, entered_s3
+
     def _build_obs(self) -> np.ndarray:
-        max_r = self.cfg.ultrasonic.max_range_m
+        obs_max_r = self.cfg.observation.obs_max_range_m
         max_age = self.cfg.observation.max_reading_age_sec
 
         obs_parts: list[float] = []
-        # 1. Sweep buffer: [norm_distance, norm_age] for each configured Stage 2 angle slot
+        # 1. Sweep buffer: [norm_distance, norm_age] per configured Stage 2 angle slot.
+        # Unmeasured or stale slots (age >= max_age) report norm_distance = 0.0 ("unknown")
+        # instead of 1.0 ("wide open") so the policy does not hallucinate clear directions.
         for slot in self.controller.sweep_buffer:
-            norm_d = float(np.clip(slot.distance_m / max_r, 0.0, 1.0))
             age = max(0.0, self._sim_time - slot.timestamp_sec)
             norm_a = float(np.clip(age / max_age, 0.0, 1.0))
+            if norm_a >= 0.999:
+                norm_d = 0.0
+            else:
+                norm_d = float(np.clip(slot.distance_m / obs_max_r, 0.0, 1.0))
             obs_parts.append(norm_d)
             obs_parts.append(norm_a)
 
@@ -398,7 +452,7 @@ class TivaBatEnv(gym.Env):
 
         # 3. Current servo angle, latest ping distance, and stage indicator
         obs_parts.append(float(np.clip(self.servo.commanded_angle_deg / 90.0, -1.5, 1.5)))
-        obs_parts.append(float(np.clip(self.controller.last_distance_m / max_r, 0.0, 1.0)))
+        obs_parts.append(float(np.clip(self.controller.last_distance_m / obs_max_r, 0.0, 1.0)))
         obs_parts.append(0.0 if self.controller.stage == ControlStage.STAGE_1_CRUISE else 1.0)
 
         return np.asarray(obs_parts, dtype=np.float32)
@@ -454,8 +508,9 @@ class TivaBatEnv(gym.Env):
         self._prev_action = np.zeros(2, dtype=np.float64)
         self._visited_cells.clear()
         self._total_distance_m = 0.0
-        self._stage1_steps = 0
-        self._stage2_steps = 0
+        self._stage1_time_sec = 0.0
+        self._stage2_time_sec = 0.0
+        self._stage3_time_sec = 0.0
         self._stage3_entries = 0
         self._collided = False
 
@@ -472,7 +527,7 @@ class TivaBatEnv(gym.Env):
         self._mark_cell_visited(x, y)
 
         reading = self._do_ultrasonic_ping()
-        _, next_angle, _ = self.controller.process_normal_ping(
+        _, next_angle, entered_s3 = self.controller.process_normal_ping(
             reading.distance_m,
             self.servo.commanded_angle_deg,
             self._sim_time,
@@ -481,44 +536,49 @@ class TivaBatEnv(gym.Env):
         self.servo.command(next_angle, self._sim_time)
         self._record_telemetry(0.0, 0.0, reading=reading)
 
+        # Advance initial Stage 1 cruise internally so the RL agent's first step is a real Stage 2 decision
+        if self.controller.stage == ControlStage.STAGE_1_CRUISE:
+            _, s1_col, s1_s3 = self._execute_stage1_cruise()
+            if s1_col:
+                self._collided = True
+            elif s1_s3:
+                entered_s3 = True
+        if entered_s3 and not self._collided:
+            self._stage3_entries += 1
+            t_s3 = self._sim_time
+            s3_col = self._execute_stage3_recovery()
+            self._stage3_time_sec += max(0.0, self._sim_time - t_s3)
+            if s3_col:
+                self._collided = True
+
         return self._build_obs(), self._build_info()
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         self._step_count += 1
         act = np.clip(np.asarray(action, dtype=np.float64), -1.0, 1.0)
-        stage_before = self.controller.stage
+        rw = self.cfg.reward
 
-        if stage_before == ControlStage.STAGE_1_CRUISE:
-            throttle = self.cfg.stages.stage1_speed
-            steering = 0.0
-            self._stage1_steps += 1
-        else:
-            throttle, steering = self.controller.map_rl_action(act)
-            self._stage2_steps += 1
-
+        # Every RL step executes a real Stage-2 (throttle, steering) decision
+        throttle, steering = self.controller.map_rl_action(act)
         self._action_history.append((throttle, steering))
 
+        t0 = self._sim_time
         x0, y0, yaw0 = self._get_robot_pose()
         reading, collided = self._step_until_next_ping(throttle, steering)
         x1, y1, _ = self._get_robot_pose()
+        self._stage2_time_sec += max(0.0, self._sim_time - t0)
 
         # Forward displacement projected along heading
         dx, dy = x1 - x0, y1 - y0
         forward_disp = dx * math.cos(yaw0) + dy * math.sin(yaw0)
         self._total_distance_m += math.hypot(dx, dy)
 
-        rw = self.cfg.reward
         reward = rw.forward_velocity_weight * forward_disp
-
         if self._mark_cell_visited(x1, y1):
             reward += rw.exploration_cell_bonus
 
-        if stage_before == ControlStage.STAGE_2_RL_AVOID:
-            delta_a = act - self._prev_action
-            reward -= rw.smoothness_penalty_weight * float(np.dot(delta_a, delta_a))
-        else:
-            reward += rw.stage1_speed_bonus
-
+        delta_a = act - self._prev_action
+        reward -= rw.smoothness_penalty_weight * float(np.dot(delta_a, delta_a))
         self._prev_action = act.copy()
 
         terminated = False
@@ -535,7 +595,7 @@ class TivaBatEnv(gym.Env):
                 closeness = (warn_band - reading.distance_m) / max(warn_band, 1e-6)
                 reward -= rw.clearance_penalty_weight * max(0.0, closeness)
 
-            _, next_angle, entered_stage3 = self.controller.process_normal_ping(
+            new_stage, next_angle, entered_stage3 = self.controller.process_normal_ping(
                 reading.distance_m,
                 self.servo.commanded_angle_deg,
                 self._sim_time,
@@ -543,10 +603,24 @@ class TivaBatEnv(gym.Env):
             )
             self.servo.command(next_angle, self._sim_time)
 
-            if entered_stage3:
+            # If Stage 2 cleared the obstacle and promoted to Stage 1, execute Stage 1 cruise internally
+            # and credit its forward progress directly to the Stage 2 action that cleared into open space!
+            if new_stage == ControlStage.STAGE_1_CRUISE and not entered_stage3:
+                s1_rew, s1_col, s1_entered_s3 = self._execute_stage1_cruise()
+                reward += s1_rew
+                if s1_col:
+                    self._collided = True
+                    reward += rw.collision_penalty
+                    terminated = True
+                elif s1_entered_s3:
+                    entered_stage3 = True
+
+            if entered_stage3 and not terminated:
                 self._stage3_entries += 1
                 reward += rw.stage3_entry_penalty
+                t_s3 = self._sim_time
                 s3_collided = self._execute_stage3_recovery()
+                self._stage3_time_sec += max(0.0, self._sim_time - t_s3)
                 if s3_collided:
                     self._collided = True
                     reward += rw.collision_penalty
@@ -564,13 +638,15 @@ class TivaBatEnv(gym.Env):
                             self.servo.commanded_angle_deg, fresh_reading.distance_m, self._sim_time
                         )
 
-        truncated = (not terminated) and (self._step_count >= rw.max_episode_steps)
+        truncated = (not terminated) and (
+            self._step_count >= rw.max_episode_steps or self._sim_time >= rw.max_episode_sim_time_sec
+        )
         info = self._build_info(entered_stage3=entered_stage3)
         return self._build_obs(), float(reward), terminated, truncated, info
 
     def _build_info(self, *, entered_stage3: bool = False) -> dict[str, Any]:
-        total_steps = max(1, self._stage1_steps + self._stage2_steps)
-        avg_speed = self._total_distance_m / max(self._sim_time, 1e-6)
+        total_time = max(self._sim_time, 1e-6)
+        avg_speed = self._total_distance_m / total_time
         return {
             "stage": int(self.controller.stage),
             "entered_stage3": entered_stage3,
@@ -579,7 +655,7 @@ class TivaBatEnv(gym.Env):
             "sim_time_sec": self._sim_time,
             "total_distance_m": self._total_distance_m,
             "avg_speed_mps": avg_speed,
-            "stage1_fraction": self._stage1_steps / total_steps,
+            "stage1_fraction": float(np.clip(self._stage1_time_sec / total_time, 0.0, 1.0)),
             "visited_cells": len(self._visited_cells),
             "arena_level": self.cfg.arena.level,
             "battery_voltage_v": self.drivetrain.last_state.battery_voltage_v,

@@ -93,8 +93,9 @@ def test_curriculum_levels_and_live_stage3_execution(tmp_path: Path) -> None:
     finally:
         env.close()
 
-    # Evaluate heuristic baseline and verify telemetry plot generation
+    # Evaluate heuristic baseline and verify telemetry plot + JSON metrics generation
     plot_file = tmp_path / "telemetry_test.png"
+    json_file = tmp_path / "metrics_test.json"
     cfg.arena.level = "L2"
     cfg.reward.max_episode_steps = 100
     metrics = evaluate_policy(
@@ -103,7 +104,26 @@ def test_curriculum_levels_and_live_stage3_execution(tmp_path: Path) -> None:
         n_episodes=2,
         seed=42,
         telemetry_plot_path=plot_file,
+        metrics_json_path=json_file,
     )
     assert metrics["episodes"] == 2
     assert metrics["mean_distance_m"] > 0.5
     assert plot_file.exists() and plot_file.stat().st_size > 10_000
+    assert json_file.exists() and json_file.stat().st_size > 50
+
+
+def test_stage1_internal_and_unmeasured_sweep_masking() -> None:
+    cfg = TivaBatConfig.from_yaml(ROOT / "configs/baseline_ideal.yaml")
+    env = TivaBatEnv(cfg)
+    try:
+        obs, info = env.reset(seed=42)
+        # After reset, internal Stage 1 cruise advances until Stage 2 triggers (or sim_time ends)
+        n_slots = len(cfg.stages.stage2_scan_angles_deg)
+        dists = obs[0 : 2 * n_slots : 2]
+        ages = obs[1 : 2 * n_slots : 2]
+        # Any unmeasured/stale slot (age >= 0.999) MUST have masked distance 0.0 (not 1.0!)
+        stale_mask = ages >= 0.999
+        assert np.allclose(dists[stale_mask], 0.0)
+        assert info["stage"] == 2 or info["sim_time_sec"] >= cfg.reward.max_episode_sim_time_sec
+    finally:
+        env.close()
