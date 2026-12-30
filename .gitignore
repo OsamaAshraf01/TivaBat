@@ -1,0 +1,21 @@
+# Python & virtualenvs
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Training outputs, checkpoints, videos & logs
+runs/
+outputs/
+*.mp4
+*.zip
+tb_logs/
+
+# OS & editor artifacts
+.DS_Store
+.vscode/
+.idea/
+*.swp

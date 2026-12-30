@@ -1,0 +1,8 @@
+# Curriculum Level 2: Corridors, L/T-junctions, and doorways
+arena:
+  level: L2
+  size_m: 6.5
+  wall_height_m: 0.50
+  obstacle_density: 1.0
+  specular_wall_fraction: 0.35
+  min_spawn_clearance_m: 0.60

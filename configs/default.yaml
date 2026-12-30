@@ -1,0 +1,146 @@
+# Full high-fidelity TivaBat configuration (realistic electrical, servo, acoustics & DR)
+sim:
+  physics_dt: 0.002
+  collision_force_threshold_n: 0.5
+  render_width: 640
+  render_height: 480
+
+chassis:
+  length_m: 0.22
+  width_m: 0.14
+  height_m: 0.06
+  mass_kg: 1.15
+  chassis_clearance_m: 0.025
+  wheel_radius_m: 0.033
+  wheel_width_m: 0.026
+  wheel_mass_kg: 0.05
+  wheelbase_m: 0.14
+  track_width_m: 0.175
+  com_offset_xyz: [0.0, 0.0, 0.0]
+  wheel_sliding_friction: 0.85
+  wheel_torsional_friction: 0.01
+  wheel_rolling_friction: 0.002
+  wheel_joint_damping: 0.0015
+
+drivetrain:
+  enable_realistic_electrical: true
+  battery_voltage_nominal: 8.4
+  battery_voltage_min: 6.4
+  battery_internal_resistance_ohm: 0.18
+  battery_initial_soc: 0.85
+  l298n_vdrop_min_v: 1.8
+  l298n_vdrop_per_amp_v: 0.7
+  motor_resistance_ohm: 4.5
+  motor_no_load_rpm_at_6v: 220.0
+  motor_stall_torque_nm_at_6v: 0.18
+  pwm_deadband: 0.18
+  motor_time_constant_sec: 0.025
+  per_wheel_trim: [1.0, 1.0, 1.0, 1.0]
+  max_pwm: 1.0
+
+servo:
+  enable_realistic_servo: true
+  mount_pos_xyz: [0.095, 0.0, 0.055]
+  min_angle_deg: -100.0
+  max_angle_deg: 100.0
+  slew_rate_deg_per_sec: 380.0
+  settling_time_sec: 0.035
+  command_latency_sec: 0.020
+  zero_offset_deg: 0.0
+  backlash_deg: 1.5
+
+ultrasonic:
+  enable_realistic_acoustics: true
+  min_range_m: 0.03
+  max_range_m: 4.0
+  ping_cycle_sec: 0.055
+  echo_latency_sec: 0.015
+  cone_half_angle_deg: 12.5
+  cone_rings: 2
+  rays_per_ring: 6
+  specular_angle_deg: 58.0
+  specular_dropout_prob: 0.85
+  distance_bias_m: 0.0
+  distance_scale: 1.0
+  noise_std_m: 0.008
+  noise_proportional: 0.005
+  random_dropout_prob: 0.015
+  blind_zone_behavior: max_range
+
+stages:
+  d_stage2_enter_m: 0.95
+  d_stage2_exit_m: 1.10
+  d_critical_m: 0.28
+  stage1_speed: 1.0
+  # Angle convention: 0 = forward, negative = right (CW), positive = left (CCW)
+  stage1_scan_angles_deg: [0.0]
+  stage2_scan_angles_deg: [-45.0, -22.5, 0.0, 22.5, 45.0]
+  stage2_min_speed: 0.0
+  stage2_max_speed: 0.85
+  stage2_max_steering: 1.0
+  # Stage 3 ("Static-Wise Bat"): scans in priority order (right -90 deg before left +90 deg)
+  stage3_scan_angles_deg: [-90.0, 90.0]
+  stage3_safe_distance_m: 0.55
+  stage3_retry_rotate_deg: -35.0
+  stage3_turn_pwm: 0.70
+  stage3_nominal_turn_rate_deg_per_sec: 135.0
+  stage3_stop_settle_sec: 0.18
+  stage3_max_retries: 24
+
+domain_randomization:
+  enabled: true
+  mass_scale_range: [0.88, 1.15]
+  wheel_friction_range: [0.45, 1.15]
+  battery_soc_range: [0.20, 1.00]
+  per_wheel_trim_range: [0.90, 1.10]
+  pwm_deadband_range: [0.12, 0.26]
+  servo_slew_scale_range: [0.80, 1.20]
+  servo_zero_offset_deg_range: [-4.0, 4.0]
+  servo_backlash_deg_range: [0.5, 3.0]
+  ultrasonic_bias_m_range: [-0.025, 0.025]
+  ultrasonic_scale_range: [0.96, 1.04]
+  ultrasonic_noise_std_range: [0.004, 0.020]
+  specular_angle_deg_range: [50.0, 68.0]
+
+arena:
+  level: L1
+  size_m: 6.0
+  wall_height_m: 0.50
+  obstacle_density: 1.0
+  specular_wall_fraction: 0.35
+  min_spawn_clearance_m: 0.65
+
+reward:
+  forward_velocity_weight: 2.0
+  exploration_cell_bonus: 0.35
+  exploration_cell_size_m: 0.45
+  stage3_entry_penalty: -8.0
+  collision_penalty: -20.0
+  clearance_penalty_weight: 0.4
+  smoothness_penalty_weight: 0.05
+  stage1_speed_bonus: 0.25
+  max_episode_steps: 400
+
+observation:
+  action_history_len: 4
+  max_reading_age_sec: 2.5
+
+training:
+  algorithm: ppo
+  total_timesteps: 300000
+  n_envs: 0
+  policy_hidden_sizes: [64, 64]
+  learning_rate: 0.0003
+  batch_size: 256
+  n_steps: 512
+  gamma: 0.99
+  gae_lambda: 0.95
+  ent_coef: 0.01
+  seed: 42
+  eval_freq: 25000
+  n_eval_episodes: 10
+  checkpoint_freq: 50000
+  curriculum_enabled: true
+  curriculum_l2_timestep: 80000
+  curriculum_l3_timestep: 180000
+  output_dir: runs/default

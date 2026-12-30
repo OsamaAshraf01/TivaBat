@@ -1,0 +1,65 @@
+# Clean baseline configuration (ideal electrical, servo & acoustics; DR disabled)
+# Use for fast sanity checks before enabling full sim-to-real realism.
+sim:
+  physics_dt: 0.002
+  collision_force_threshold_n: 0.5
+  render_width: 640
+  render_height: 480
+
+drivetrain:
+  enable_realistic_electrical: false
+  pwm_deadband: 0.0
+  motor_time_constant_sec: 0.0
+
+servo:
+  enable_realistic_servo: false
+  settling_time_sec: 0.0
+  command_latency_sec: 0.0
+  zero_offset_deg: 0.0
+  backlash_deg: 0.0
+
+ultrasonic:
+  enable_realistic_acoustics: false
+  cone_rings: 1
+  rays_per_ring: 6
+  specular_dropout_prob: 0.0
+  noise_std_m: 0.0
+  noise_proportional: 0.0
+  random_dropout_prob: 0.0
+
+stages:
+  d_stage2_enter_m: 0.95
+  d_stage2_exit_m: 1.10
+  d_critical_m: 0.28
+  stage1_speed: 1.0
+  stage1_scan_angles_deg: [0.0]
+  stage2_scan_angles_deg: [-45.0, -22.5, 0.0, 22.5, 45.0]
+  stage2_min_speed: 0.0
+  stage2_max_speed: 0.85
+  stage2_max_steering: 1.0
+  stage3_scan_angles_deg: [-90.0, 90.0]
+  stage3_safe_distance_m: 0.55
+  stage3_retry_rotate_deg: -35.0
+  stage3_turn_pwm: 0.70
+  stage3_nominal_turn_rate_deg_per_sec: 145.0
+  stage3_stop_settle_sec: 0.12
+  stage3_max_retries: 24
+
+domain_randomization:
+  enabled: false
+
+arena:
+  level: L1
+  size_m: 6.0
+  wall_height_m: 0.50
+  obstacle_density: 1.0
+  specular_wall_fraction: 0.0
+  min_spawn_clearance_m: 0.65
+
+training:
+  algorithm: ppo
+  total_timesteps: 150000
+  n_envs: 0
+  policy_hidden_sizes: [64, 64]
+  curriculum_enabled: false
+  output_dir: runs/baseline_ideal

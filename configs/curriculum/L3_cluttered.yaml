@@ -1,0 +1,8 @@
+# Curriculum Level 3: Cluttered rooms, thin furniture legs, angled smooth walls & dead-ends
+arena:
+  level: L3
+  size_m: 6.5
+  wall_height_m: 0.50
+  obstacle_density: 1.2
+  specular_wall_fraction: 0.55
+  min_spawn_clearance_m: 0.55
