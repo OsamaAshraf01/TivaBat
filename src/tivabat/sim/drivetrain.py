@@ -96,7 +96,8 @@ class L298NDrivetrain:
             # Clean idealized DC motor model at fixed reference voltage (no sag, no L298N drop, no deadband)
             v_applied = pwm * self.V_REF
             currents = (v_applied - self._ke * omegas) / self.cfg.motor_resistance_ohm
-            torques = self._kt * currents
+            max_tau = 1.5 * self.cfg.motor_stall_torque_nm_at_6v
+            torques = np.clip(self._kt * currents, -max_tau, max_tau)
             self._last_state = DrivetrainState(
                 battery_voltage_v=self.V_REF,
                 total_current_a=float(np.sum(np.abs(currents))),
@@ -141,7 +142,8 @@ class L298NDrivetrain:
             i_bat = float(np.sum(np.abs(u * currents)))
             v_bat = max(self.cfg.battery_voltage_min * 0.65, v_oc - i_bat * r_bat)
 
-        raw_torques = self._kt * currents
+        max_tau = 2.0 * self.cfg.motor_stall_torque_nm_at_6v
+        raw_torques = np.clip(self._kt * currents, -max_tau, max_tau)
 
         # First-order motor/PWM lag
         tau_c = self.cfg.motor_time_constant_sec

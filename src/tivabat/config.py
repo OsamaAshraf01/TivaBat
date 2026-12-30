@@ -154,7 +154,7 @@ class StageConfig(BaseModel):
     )
     stage3_turn_pwm: float = Field(0.70, gt=0.1, le=1.0, description="PWM magnitude used for open-loop Stage 3 rotation")
     stage3_nominal_turn_rate_deg_per_sec: float = Field(
-        135.0, gt=10.0, description="Calibrated open-loop yaw rate at stage3_turn_pwm (deg/s)"
+        65.0, gt=10.0, description="Calibrated open-loop yaw rate at stage3_turn_pwm (deg/s)"
     )
     stage3_stop_settle_sec: float = Field(0.18, ge=0.0, description="Pause duration to bring chassis to full stop (s)")
     stage3_max_retries: int = Field(24, ge=1, description="Safety cap on retries within a single Stage 3 invocation")

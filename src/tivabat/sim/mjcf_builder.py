@@ -79,7 +79,7 @@ def build_mjcf(
         "option",
         timestep=f"{cfg.sim.physics_dt:.5f}",
         gravity="0 0 -9.81",
-        integrator="RK4",
+        integrator="implicitfast",
         cone="elliptic",
         impratio="5",
     )
@@ -280,6 +280,7 @@ def build_mjcf(
             name=f"{wname}_joint",
             type="hinge",
             axis="0 1 0",
+            armature="0.0012",
             damping=f"{c.wheel_joint_damping:.6f}",
         )
         # Cylinder axis in MuJoCo is local Z; rotate +90 deg around X so cylinder axis aligns with Y

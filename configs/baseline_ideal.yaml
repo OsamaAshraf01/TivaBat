@@ -41,7 +41,7 @@ stages:
   stage3_safe_distance_m: 0.55
   stage3_retry_rotate_deg: -35.0
   stage3_turn_pwm: 0.70
-  stage3_nominal_turn_rate_deg_per_sec: 145.0
+  stage3_nominal_turn_rate_deg_per_sec: 72.0
   stage3_stop_settle_sec: 0.12
   stage3_max_retries: 24
 
